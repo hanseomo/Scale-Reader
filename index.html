@@ -972,6 +972,17 @@ td.res{font-size:14.5px}
 @media (prefers-reduced-motion: reduce){ #glass .vmsg.run .mqi{animation:none} #glass .vmsg{text-overflow:ellipsis} }
 @media(max-width:380px){ #glass .vmsg{font-size:12.5px} }
 
+
+/* 컴퓨터 키보드 키 표기 (PLAY 모드, 마우스·키보드 환경) */
+.kk{display:none;position:absolute;left:0;right:0;text-align:center;pointer-events:none;
+  font-family:var(--f-label);font-size:9px;font-weight:700;line-height:1.05;letter-spacing:0}
+body.kbhint .kk{display:block}
+.wk .kk{bottom:24px;color:#c4580a}
+.bk .kk{bottom:19px;color:#e8792a}
+.wk.on .kk,.wk.cur .kk{color:rgba(40,30,10,.7)}
+.bk.on .kk,.bk.cur .kk{color:rgba(255,255,255,.8)}
+@media(max-height:700px){ .wk .kk{bottom:20px} .bk .kk{bottom:16px} }
+
 /* 시작 스플래시 (원본 유지) */
 #splash{position:fixed;inset:0;z-index:999;background:#0A0A0B;display:flex;align-items:center;justify-content:center;transition:opacity .28s ease}
 #splash.out{opacity:0;pointer-events:none}
@@ -1728,14 +1739,61 @@ function chordPlay(root,ivs,id){
 }
 
 /* ── 건반 ───────────────────────────────────────────── */
+/* ── 컴퓨터 키보드 연주 (PLAY 모드) ──
+   물리 키 위치(event.code)로 매칭 → 한/영 · Caps Lock · Shift 와 무관
+   아랫줄 Z=C3 … /=E4, 가운데 줄 S=C#3 … 검은건반 자리,
+   윗줄 Q=C4 … \=A5, 숫자줄 2=C#4 … 검은건반 자리 (Backspace 미할당)
+   검은건반이 없는 자리(F, K, ', 4, 8, -)는 이명동음(E#=F, B#=C)으로 연결 */
+var QKEYS={
+  KeyZ:48,KeyS:49,KeyX:50,KeyD:51,KeyC:52,KeyF:53,KeyV:53,KeyG:54,KeyB:55,KeyH:56,KeyN:57,KeyJ:58,KeyM:59,
+  KeyK:60,Comma:60,KeyL:61,Period:62,Semicolon:63,Slash:64,Quote:65,
+  KeyQ:60,Digit2:61,KeyW:62,Digit3:63,KeyE:64,Digit4:65,KeyR:65,Digit5:66,KeyT:67,Digit6:68,KeyY:69,Digit7:70,KeyU:71,
+  Digit8:72,KeyI:72,Digit9:73,KeyO:74,Digit0:75,KeyP:76,Minus:77,BracketLeft:77,Equal:78,BracketRight:79,Backslash:81
+};
+/* 화면 표기: 이명동음 자리 키는 빼고, 두 줄에 겹치는 음(C4~E4)은 두 키 모두 */
+var QKEY_LABEL=(function(){
+  var show=[['KeyZ','Z'],['KeyS','S'],['KeyX','X'],['KeyD','D'],['KeyC','C'],['KeyV','V'],['KeyG','G'],['KeyB','B'],['KeyH','H'],['KeyN','N'],['KeyJ','J'],['KeyM','M'],
+    ['KeyQ','Q'],['Comma',','],['Digit2','2'],['KeyL','L'],['KeyW','W'],['Period','.'],['Digit3','3'],['Semicolon',';'],['KeyE','E'],['Slash','/'],
+    ['KeyR','R'],['Digit5','5'],['KeyT','T'],['Digit6','6'],['KeyY','Y'],['Digit7','7'],['KeyU','U'],['KeyI','I'],['Digit9','9'],['KeyO','O'],['Digit0','0'],
+    ['KeyP','P'],['BracketLeft','['],['Equal','='],['BracketRight',']'],['Backslash','\\']];
+  var out={};
+  show.forEach(function(p){ var n=QKEYS[p[0]]; out[n]=out[n]?out[n]+'<br>'+p[1]:p[1]; });
+  return out;
+})();
+var QK={down:{},voices:{}};
+var FINE_POINTER=false;
+try{ FINE_POINTER=window.matchMedia('(hover:hover) and (pointer:fine)').matches; }catch(e){}
+function qkTarget(ev){ var t=ev.target; return t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.isContentEditable); }
+document.addEventListener('keydown',function(ev){
+  if(!S.playMode||ev.ctrlKey||ev.metaKey||ev.altKey||qkTarget(ev)) return;
+  var n=QKEYS[ev.code]; if(n===undefined) return;
+  ev.preventDefault();
+  if(ev.repeat||QK.down[ev.code]) return;
+  QK.down[ev.code]=n;
+  ensureAudio(); keepAwake();
+  if(QK.voices[ev.code]) releaseVoice(QK.voices[ev.code],0.03);
+  QK.voices[ev.code]=S.sound?play(n,4.5,0.42):null;
+  holdKey(KEYEL[n],'qk'+ev.code);
+});
+document.addEventListener('keyup',function(ev){
+  if(!(ev.code in QK.down)) return;
+  delete QK.down[ev.code];
+  releaseKey('qk'+ev.code);
+  releaseVoice(QK.voices[ev.code]); delete QK.voices[ev.code];
+});
+window.addEventListener('blur',function(){
+  for(var c in QK.down){ releaseKey('qk'+c); releaseVoice(QK.voices[c]); }
+  QK.down={}; QK.voices={};
+});
 function buildKb(){
   var h='';
   KEYS.forEach(function(k){
     var st=k.black
       ? 'left:calc('+k.left+'% - 2px);width:calc('+(WHITE_W*0.68)+'% + 4px)'
       : 'left:'+k.left+'%;width:'+WHITE_W+'%';
+    var lab=QKEY_LABEL[k.midi]?'<span class="kk">'+QKEY_LABEL[k.midi]+'</span>':'';
     h+='<button type="button" class="'+(k.black?'bk':'wk')+'" style="'+st+'" data-act="key" data-midi="'+k.midi+'">'
-      +SHARP[k.pc]+(!k.black&&k.pc===0?k.oct:'')+'</button>';
+      +lab+SHARP[k.pc]+(!k.black&&k.pc===0?k.oct:'')+'</button>';
   });
   $('kb').innerHTML=h;
   Array.prototype.forEach.call($('kb').querySelectorAll('[data-midi]'),function(el){ KEYEL[+el.getAttribute('data-midi')]=el; });
@@ -1744,6 +1802,7 @@ function buildKb(){
 var heldKeys={};
 function isHeld(el){ for(var p in heldKeys) if(heldKeys[p]===el) return true; return false; }
 function updateKeys(){
+  document.body.classList.toggle('kbhint', !!S.playMode && FINE_POINTER);
   var kb=$('kb');
   var kc='kb'+(S.playMode?' play':'');
   if(kb.className!==kc) kb.className=kc;
@@ -1912,6 +1971,7 @@ var TIPS=[
   '건반은 좌우로 밀거나 아래 페이더를 드래그해 이동, 화살표는 한 옥타브씩, CENTER는 가운데 옥타브(C4~B4)',
   '시작할 때와 RESET을 누르면 가운데 옥타브로 자동 정렬',
   '상단 FULL 버튼으로 전체화면 전환 (지원하는 기기에서만 표시)',
+  'PLAY 모드에서는 컴퓨터 키보드로도 연주 가능: 아랫줄 Z=C3부터 흰건반, 그 윗줄 S·D·G·H·J…가 검은건반, Q=C4부터 \\=A5까지 윗줄 흰건반과 숫자줄 검은건반. 한/영 · Caps Lock · Shift와 무관하게 키 위치로 인식, 화면 건반에 키 이름 표시(마우스·키보드 환경)',
   '순차 재생은 100 BPM, 상행 · 하행 선택, 같은 버튼을 다시 누르면 정지. 누른음 버튼은 건반에서 노랗게 누른 음만 실제 옥타브 그대로 순서대로 재생',
   '코드 카드 윗줄은 보이싱별 동시 듣기: 기본(근음이 맨 아래) · 1~3전위(자리바꿈) · 드롭2(4음 코드). 버튼 오른쪽 글자는 맨 아래 음(베이스)이고, 재생 중 건반에 청록으로 표시',
   '가까운 후보 카드의 화음 버튼은 누른 건반 배치를 살려 빠진 음만 채워 동시에 울림',
