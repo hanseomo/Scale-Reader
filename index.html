@@ -937,6 +937,20 @@ td.res{font-size:14.5px}
 .head{min-height:61px}
 @media(min-width:421px){ .head{min-height:66px} }
 
+
+/* 보이싱 줄 */
+.pbtns.vrow{margin-top:7px}
+.pbtns.vrow+.pbtns{margin-top:5px}
+.vrow .pbtn{gap:3px;padding:0 2px}
+.vb{font-family:var(--f-label);font-size:.92em;font-weight:600;color:var(--vfd);opacity:.85;margin-left:2px}
+.vrow .pbtn.on .vb{opacity:1;text-shadow:0 0 5px rgba(98,240,205,.6)}
+@media(max-width:380px){ .vrow .pbtn .led{display:none} }
+
+
+/* LED 카운터 옆 실크 인쇄 라벨 */
+.mcount{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto}
+.clab{font-family:var(--f-label);font-size:10.5px;font-weight:600;letter-spacing:.08em;line-height:1;color:#b3aa94;text-shadow:0 1px 0 #000}
+
 /* 시작 스플래시 (원본 유지) */
 #splash{position:fixed;inset:0;z-index:999;background:#0A0A0B;display:flex;align-items:center;justify-content:center;transition:opacity .28s ease}
 #splash.out{opacity:0;pointer-events:none}
@@ -1202,7 +1216,29 @@ function ensureAudio(){
         b.connect(ctx.destination); b.start(0);
       }catch(e){}
     }
+    if(ctx && !ctx._kaHook){ ctx._kaHook=1; try{ ctx.addEventListener('statechange',function(){ if(ctx.state==='running') startKeepAlive(); }); }catch(e){} }
+    if(ctx.state==="running") startKeepAlive();
   }catch(e){}
+}
+/* 블루투스 이어폰 대응: 출력이 완전히 조용하면 이어폰·OS가 오디오 링크를 잠재워
+   다음 첫 음의 앞부분이 잘림 → 들리지 않는 아주 작은 신호(약 -88 dBFS)를 계속 흘려 링크를 깨워 둠.
+   소리 끔 · 앱이 화면 밖일 때는 멈춰서 배터리 소모 없음 */
+var keepNode=null, warmUntil=0;
+function startKeepAlive(){
+  if(!ctx||keepNode||!S.sound||document.visibilityState==="hidden") return;
+  try{
+    var sr=ctx.sampleRate, len=Math.floor(sr*2), buf=ctx.createBuffer(1,len,sr), d=buf.getChannelData(0);
+    for(var i=0;i<len;i++) d[i]=(Math.random()*2-1)*0.00004;
+    var src=ctx.createBufferSource(); src.buffer=buf; src.loop=true;
+    src.connect(ctx.destination); src.start();
+    keepNode=src;
+    warmUntil=ctx.currentTime+0.25;      /* 링크가 막 깨어나는 동안 첫 음을 살짝 늦춰 앞부분 손실 방지 */
+  }catch(e){ keepNode=null; }
+}
+function stopKeepAlive(){
+  if(!keepNode) return;
+  try{ keepNode.stop(); keepNode.disconnect(); }catch(e){}
+  keepNode=null;
 }
 function play(written,dur,vol){
   if(!S.sound) return;
@@ -1216,7 +1252,7 @@ function play(written,dur,vol){
 function voice(midi,dur,vol){
   try{
     if(!ctx||!master) return;
-    var t=ctx.currentTime, f=440*Math.pow(2,(midi-69)/12);
+    var t=Math.max(ctx.currentTime,warmUntil), f=440*Math.pow(2,(midi-69)/12);
     var atk=Math.min(0.018,dur*0.05), rel=Math.min(0.55,dur*0.35);
     var amp=ctx.createGain();
     amp.gain.setValueAtTime(0.0001,t);
@@ -1540,6 +1576,7 @@ function keepAwake(){
 document.addEventListener("visibilitychange",function(){
   if(document.visibilityState==="visible") keepAwake();
   if(document.visibilityState==="visible" && ctx && ctx.state!=="running") ctx.resume();
+  if(document.visibilityState==="hidden") stopKeepAlive(); else if(ctx && ctx.state==="running") startKeepAlive();
 });
 ["touchstart","mousedown","keydown"].forEach(function(t){ document.addEventListener(t,ensureAudio,{passive:true}); });
 
@@ -1586,6 +1623,47 @@ function chordMidis(root,ivs){
   });
   out.sort(function(a,b){return a-b;});
   return out;
+}
+/* 같은 코드의 보이싱 변형: 기본형(근음 맨 아래) · 1~3전위 · 드롭2 */
+function voicings(root,ivs){
+  var c=ivs.slice().sort(function(a,b){return a-b;}), n=c.length, out=[], k;
+  function place(rel){
+    var abs=rel.map(function(x){return x+root;});
+    var mean=abs.reduce(function(a,b){return a+b;},0)/abs.length;
+    var sh=Math.round((64-mean)/12)*12;
+    abs=abs.map(function(x){return x+sh;});
+    while(Math.min.apply(null,abs)<48) abs=abs.map(function(x){return x+12;});
+    while(Math.max.apply(null,abs)>83) abs=abs.map(function(x){return x-12;});
+    return abs;
+  }
+  var names=['기본','1전위','2전위','3전위'];
+  for(k=0;k<Math.min(n,4);k++){
+    var rel=c.slice(k).concat(c.slice(0,k).map(function(x){return x+12;}));
+    out.push({label:names[k],full:(k?k+'전위 (자리바꿈)':'기본형 (근음이 맨 아래)'),bass:mod(root+c[k]),midis:place(rel)});
+  }
+  if(n===4){
+    var d2=[c[2]-12,c[0],c[1],c[3]];
+    out.push({label:'드롭2',full:'드롭2 (위에서 둘째 음을 한 옥타브 내림)',bass:mod(root+c[2]),midis:place(d2)});
+  }
+  return out;
+}
+function voicingBtns(root,ivs,id){
+  var f=isFlat(root), h='<div class="pbtns vrow">';
+  voicings(root,ivs).forEach(function(v,i){
+    var vid=id+'-v'+i, full=v.full+' · 베이스 '+nm(v.bass,f)+' · '+v.midis.map(function(m){return nm(m,f);}).join(' ');
+    h+='<button type="button" class="pbtn cbtn'+(S.playingId===vid?' on':'')+'" data-act="voicing" data-midis="'+v.midis.join(',')+
+       '" data-id="'+vid+'" aria-label="'+full+'" title="'+full+'"><span class="led"></span>'+(i===0?'♫ ':'')+v.label+'<span class="vb">'+nm(v.bass,f)+'</span></button>';
+  });
+  return h+'</div>';
+}
+function voicingPlay(midis,id){
+  stopSeq();
+  var vol=Math.max(0.14, 0.52/Math.sqrt(midis.length)), dur=3.33;
+  S.playingId=id;
+  S.curMidis=midis.slice();
+  midis.forEach(function(m){ play(m,dur,vol); });
+  timers.push(setTimeout(function(){ stopSeq(); renderPlayState(); }, dur*1000*0.8));
+  renderPlayState();
 }
 function chordPlay(root,ivs,id){
   stopSeq();
@@ -1751,7 +1829,8 @@ function playBtns(root,ivs,id,addOct,pcs,withChord){
 function modHead(en,ko,count){
   return '<div class="mhead"><span class="screw a"></span><span class="screw b"></span>'
     +'<span class="mlabel"><span class="lg">'+en+'</span><span class="mko">'+ko+'</span></span>'
-    +'<span class="count">'+(count===null?'--':pad2(count))+'</span></div>';
+    +'<span class="mcount"><span class="clab">'+(count===1?'Match':'Matches')+'</span>'
+    +'<span class="count">'+(count===null?'--':pad2(count))+'</span></span></div>';
 }
 
 var TIPS=[
@@ -1767,7 +1846,9 @@ var TIPS=[
   '시작할 때와 RESET을 누르면 가운데 옥타브로 자동 정렬',
   '상단 FULL 버튼으로 전체화면 전환 (지원하는 기기에서만 표시)',
   '순차 재생은 100 BPM, 상행 · 하행 선택, 같은 버튼을 다시 누르면 정지. 누른음 버튼은 건반에서 노랗게 누른 음만 실제 옥타브 그대로 순서대로 재생',
-  '동시 듣기는 코드 구성음을 한 번에 울리며 누를 때마다 즉시 다시 울림',
+  '코드 카드 윗줄은 보이싱별 동시 듣기: 기본(근음이 맨 아래) · 1~3전위(자리바꿈) · 드롭2(4음 코드). 버튼 오른쪽 글자는 맨 아래 음(베이스)이고, 재생 중 건반에 청록으로 표시',
+  '가까운 후보 카드의 화음 버튼은 누른 건반 배치를 살려 빠진 음만 채워 동시에 울림',
+  '블루투스 이어폰은 첫 음이 잘리지 않도록 소리를 켜 둔 동안 들리지 않는 신호로 연결을 유지 (기기 자체의 일정한 지연은 남을 수 있음)',
   '재생 중인 음은 청록, 선택해 둔 호박색 건반이 재생되면 연두색으로 표시'
 ];
 
@@ -1789,7 +1870,7 @@ function renderResults(A){
         h+='<div class="item"><div><span class="sym">'+nm(x.root,f)+x.c.sym+(A.bass!==x.root?'/'+nm(A.bass,f):'')+'</span>'
           +'<span class="ko">'+x.c.ko+'</span></div>'
           +'<div class="deg">'+x.c.ivs.map(function(v){return IVL[v];}).join(' · ')+'</div>'
-          +playBtns(x.root,x.c.ivs,'c'+i,false,pcs,true)+'</div>';
+          +voicingBtns(x.root,x.c.ivs,'c'+i)+playBtns(x.root,x.c.ivs,'c'+i,false,pcs,false)+'</div>';
       });
     } else {
       h+='<p class="empty nearmsg">정확히 맞는 코드는 없습니다. 가까운 후보:</p>';
@@ -1949,7 +2030,7 @@ document.addEventListener('click',function(ev){
     toggleKey(+el.getAttribute('data-midi'),el);
   }
   else if(a==='tune'){ buzz(); S.tune=el.getAttribute('data-tune'); stopSeq(); render(); }
-  else if(a==='sound'){ buzz(); S.sound=!S.sound; if(!S.sound) stopSeq(); render(); }
+  else if(a==='sound'){ buzz(); S.sound=!S.sound; if(!S.sound){ stopSeq(); stopKeepAlive(); } else ensureAudio(); render(); }
   else if(a==='fs'){ buzz(); toggleFs(); }
   else if(a==='play-mode'){
     buzz(12);
@@ -1975,6 +2056,9 @@ document.addEventListener('click',function(ev){
   }
   else if(a==='more-scale'){ S.moreScale=!S.moreScale; render(); }
   else if(a==='more-mode'){ S.moreMode=!S.moreMode; render(); }
+  else if(a==='voicing'){
+    voicingPlay(el.getAttribute('data-midis').split(',').map(Number), el.getAttribute('data-id'));
+  }
   else if(a==='chord'){
     chordPlay(+el.getAttribute('data-root'), el.getAttribute('data-ivs').split(',').map(Number), el.getAttribute('data-id'));
   }
@@ -2347,3 +2431,5 @@ requestAnimationFrame(vuTick);
 </script>
 </body>
 </html>
+
+</body></html>
