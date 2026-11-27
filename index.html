@@ -951,6 +951,27 @@ td.res{font-size:14.5px}
 .mcount{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto}
 .clab{font-family:var(--f-label);font-size:10.5px;font-weight:600;letter-spacing:.08em;line-height:1;color:#b3aa94;text-shadow:0 1px 0 #000}
 
+
+/* MIDI 연결 표시 (디스플레이 라벨) */
+.vlab .midi{color:var(--vfd);text-shadow:0 0 4px rgba(98,240,205,.7)}
+
+/* 안내 문구: 단어 단위 줄바꿈 */
+.vmsg{word-break:keep-all;line-height:1.3}
+@media(max-width:380px){ .vmsg{font-size:11.5px} }
+
+
+/* 안내 문구 전광판 */
+#glass .vmsg{white-space:nowrap;overflow:hidden;word-break:normal;line-height:1.3;
+  -webkit-mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 18px),transparent)}
+#glass .vmsg .mqi{display:inline-flex}
+#glass .vmsg .mqt{flex:0 0 auto}
+#glass .vmsg.run .mqt{padding-right:56px}
+#glass .vmsg.run .mqi{animation:mqRun 12s linear 1.2s infinite}
+#glass .vmsg.run{-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 18px),transparent)}
+@keyframes mqRun{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@media (prefers-reduced-motion: reduce){ #glass .vmsg.run .mqi{animation:none} #glass .vmsg{text-overflow:ellipsis} }
+@media(max-width:380px){ #glass .vmsg{font-size:12.5px} }
+
 /* 시작 스플래시 (원본 유지) */
 #splash{position:fixed;inset:0;z-index:999;background:#0A0A0B;display:flex;align-items:center;justify-content:center;transition:opacity .28s ease}
 #splash.out{opacity:0;pointer-events:none}
@@ -1246,7 +1267,7 @@ function play(written,dur,vol){
   var midi=written-offset();               /* 표기는 기보음, 소리는 실음 */
   ensureAudio();
   if(!ctx||!master) return;
-  if(ctx.state==="running"){ voice(midi,dur,vol); return; }
+  if(ctx.state==="running"){ return voice(midi,dur,vol); }
   try{ ctx.resume().then(function(){ voice(midi,dur,vol); },function(){}); }catch(e){}
 }
 function voice(midi,dur,vol){
@@ -1273,6 +1294,18 @@ function voice(midi,dur,vol){
       o.connect(og); og.connect(amp);
       o.start(t); o.stop(t+dur+0.05);
     });
+    return {amp:amp,end:t+dur};
+  }catch(e){}
+}
+/* 노트오프: 남은 울림을 짧게 정리 (실제 건반에서 손을 뗀 느낌) */
+function releaseVoice(v,tau){
+  if(!v||!ctx) return;
+  var now=ctx.currentTime; if(now>=v.end) return;
+  try{
+    var g=v.amp.gain;
+    if(g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(now);
+    else { g.cancelScheduledValues(now); g.setValueAtTime(Math.max(0.0001,g.value),now); }
+    g.setTargetAtTime(0.0001,now,tau||0.07);
   }catch(e){}
 }
 
@@ -1776,16 +1809,33 @@ function renderTunes(){
   $('tbtns').innerHTML=h;
 }
 
+/* 안내 문구: 한 줄 고정, 칸보다 길면 전광판처럼 왼쪽으로 흘러감 */
+function vmsg(t){ return '<div class="vmsg"><span class="mqi"><span class="mqt">'+t+'</span></span></div>'; }
+function fitMarquee(){
+  Array.prototype.forEach.call(document.querySelectorAll('#glass .vmsg'),function(box){
+    var inner=box.querySelector('.mqi'), t=box.querySelector('.mqt'); if(!inner||!t) return;
+    var dup=inner.querySelectorAll('.mqt');
+    for(var i=1;i<dup.length;i++) inner.removeChild(dup[i]);
+    box.classList.remove('run'); inner.style.animationDuration='';
+    var w=t.scrollWidth;
+    if(w<=box.clientWidth+1) return;
+    var c=t.cloneNode(true); c.setAttribute('aria-hidden','true'); inner.appendChild(c);
+    var gap=parseFloat(getComputedStyle(t).paddingRight)||0;
+    inner.style.animationDuration=((w+gap)/38).toFixed(2)+'s';     /* 초당 약 38px */
+    box.classList.add('run');
+  });
+}
+window.addEventListener('resize',function(){ fitMarquee(); });
 function renderDisplay(A){
   var h='', tl=tuneLabel();
   if(S.playMode){
-    h+='<div class="dl"><div class="vlab">Play Mode · 연주 모드</div>'
-     + '<div class="vmsg">건반을 자유롭게 눌러 연주하세요. 선택과 분석은 잠시 꺼집니다.</div></div>'
+    h+='<div class="dl"><div class="vlab">Play Mode · 연주 모드'+midiTag()+'</div>'
+     + vmsg('건반을 자유롭게 눌러 연주하세요. 선택과 분석은 잠시 꺼집니다.')+'</div>'
      + '<div class="dr"><div class="vlab vtune">'+tl+' 기보</div><div class="vhead">♪</div></div>';
   } else {
-    h+='<div class="dl"><div class="vlab">Input · 누른 음'+(S.sel.length?' '+pad2(S.sel.length):'')+'</div>';
+    h+='<div class="dl"><div class="vlab">Input · 누른 음'+(S.sel.length?' '+pad2(S.sel.length):'')+midiTag()+'</div>';
     if(!A.pcs.length){
-      h+='<div class="vmsg">건반을 눌러 시작하세요. 두 음 이상 누르면 코드가 잡힙니다.</div>';
+      h+=vmsg('건반(화면 건반/MIDI 입력)을 눌러 시작하세요. 두 음 이상 누르면 코드/스케일/모드가 잡힙니다.');
     } else {
       h+='<div class="vnotes">'+A.pcs.map(function(p){return '<span>'+nm(p,A.flat)+'</span>';}).join('')+'</div>'
        + '<div class="vsub">'+nm(A.bass,A.flat)+' 기준 · '+A.pcs.map(function(p){return IVL[mod(p-A.bass)];}).join(' · ')+'</div>';
@@ -1795,6 +1845,7 @@ function renderDisplay(A){
      + (A.headline?'<div class="vhead">'+A.headline+'</div>':'<div class="vhead ghost">----</div>')+'</div>';
   }
   $('glass').innerHTML=h;
+  fitMarquee();
 }
 
 function chipsHTML(notes,picked){
@@ -1849,7 +1900,8 @@ var TIPS=[
   '코드 카드 윗줄은 보이싱별 동시 듣기: 기본(근음이 맨 아래) · 1~3전위(자리바꿈) · 드롭2(4음 코드). 버튼 오른쪽 글자는 맨 아래 음(베이스)이고, 재생 중 건반에 청록으로 표시',
   '가까운 후보 카드의 화음 버튼은 누른 건반 배치를 살려 빠진 음만 채워 동시에 울림',
   '블루투스 이어폰은 첫 음이 잘리지 않도록 소리를 켜 둔 동안 들리지 않는 신호로 연결을 유지 (기기 자체의 일정한 지연은 남을 수 있음)',
-  '재생 중인 음은 청록, 선택해 둔 호박색 건반이 재생되면 연두색으로 표시'
+  '재생 중인 음은 청록, 선택해 둔 호박색 건반이 재생되면 연두색으로 표시',
+  'MIDI 건반 연결 시(크롬 · 엣지 · 안드로이드 크롬, 처음 한 번 권한 허용): READ에서는 함께 누른 음이 바로 선택·분석되고, 모두 뗀 뒤 다시 누르면 새 코드로 교체. 서스테인 페달을 밟은 뒤 누르는 음은 페달을 뗄 때까지 계속 추가되어 스케일도 입력 가능. PLAY에서는 세기대로 연주되고 손을 떼면 소리가 정리됨. 연결되면 디스플레이에 MIDI 표시'
 ];
 
 function renderResults(A){
@@ -2405,6 +2457,91 @@ window.addEventListener('resize',function(){ clearTimeout(fitT); fitT=setTimeout
 window.addEventListener('orientationchange',function(){ setTimeout(fitLogo,250); });
 try{ if(document.fonts&&document.fonts.ready) document.fonts.ready.then(fitLogo); }catch(e){}
 
+
+/* ── MIDI 건반 입력 (Web MIDI: 크롬 · 엣지 · 안드로이드 크롬, 사파리 미지원) ──
+   READ: 함께 누른 음을 하나의 선택으로 잡음. 모든 건반을 뗀 뒤 새로 누르면 새 선택으로 교체,
+         서스테인 페달을 밟고 있는 동안은 계속 추가(스케일 · 넓은 보이싱 입력용)
+   PLAY: 누르는 세기(벨로시티)대로 소리 내고, 손을 떼면 울림 정리(페달을 밟으면 유지)
+   MIDI 건반의 음 번호는 화면 건반과 같은 음으로 취급, 범위 밖 음은 옥타브를 옮겨 C3~B5 안에 맞춤 */
+var MIDI={access:null,inputs:[],held:{},pedal:false,voices:{},pendingOff:{}};
+function midiTag(){
+  if(!MIDI.inputs.length) return '';
+  var nm=MIDI.inputs.map(function(i){return i.name||'MIDI';}).join(', ').replace(/[<>&"]/g,'');
+  return '<span class="midi" title="'+nm+'"> · MIDI</span>';
+}
+function midiFold(n){ while(n<48) n+=12; while(n>83) n-=12; return n; }
+function midiRefreshInputs(){
+  if(!MIDI.access) return;
+  var list=[];
+  MIDI.access.inputs.forEach(function(inp){
+    if(inp.state==='disconnected') return;
+    inp.onmidimessage=onMidiMessage;
+    list.push(inp);
+  });
+  var changed=list.length!==MIDI.inputs.length;
+  MIDI.inputs=list;
+  if(changed) render();
+}
+function initMIDI(){
+  if(!navigator.requestMIDIAccess) return;
+  function req(){
+    if(MIDI.access||MIDI.asked) return; MIDI.asked=true;
+    try{
+      navigator.requestMIDIAccess({sysex:false}).then(function(acc){
+        MIDI.access=acc; acc.onstatechange=midiRefreshInputs; midiRefreshInputs();
+      },function(){});
+    }catch(e){}
+  }
+  /* 이미 허용된 경우 바로 연결, 아니면 첫 터치 · 클릭 때 요청(권한 창이 갑자기 뜨지 않게) */
+  try{
+    if(navigator.permissions&&navigator.permissions.query){
+      navigator.permissions.query({name:'midi'}).then(function(st){ if(st.state==='granted') req(); },function(){});
+    }
+  }catch(e){}
+  ['pointerdown','keydown'].forEach(function(t){ document.addEventListener(t,req,{once:true,passive:true}); });
+}
+function midiHeldCount(){ var c=0; for(var k in MIDI.held) c++; return c; }
+function onMidiMessage(ev){
+  var d=ev.data; if(!d||d.length<2) return;
+  var st=d[0]&0xF0, n=d[1], v=d.length>2?d[2]:0;
+  if(st===0xB0 && n===64){ midiPedal(v>=64); return; }
+  if(st===0x90 && v>0) midiNoteOn(n,v);
+  else if(st===0x80 || (st===0x90 && v===0)) midiNoteOff(n);
+}
+function midiNoteOn(raw,vel){
+  ensureAudio(); keepAwake();
+  var n=midiFold(raw), el=KEYEL[n];
+  var vol=0.48*Math.pow(Math.max(1,vel)/127,0.7);
+  var wasEmpty=midiHeldCount()===0;
+  MIDI.held[raw]=n;
+  delete MIDI.pendingOff[raw];
+  if(MIDI.voices[raw]) releaseVoice(MIDI.voices[raw],0.03);
+  MIDI.voices[raw]=S.sound?play(n,S.playMode?4.5:3.2,vol):null;
+  if(el) holdKey(el,'midi'+raw);
+  if(S.playMode) return;
+  /* 새 선택 시작: 건반을 모두 뗀 뒤 첫 음, 페달 중이면 페달을 밟은 뒤 첫 음에서만 */
+  if(wasEmpty && S.sel.length && (!MIDI.pedal || MIDI.pedalFresh)){ snapshotSel(); S.sel=[]; }
+  MIDI.pedalFresh=false;
+  if(S.sel.indexOf(n)<0){ S.sel.push(n); S.sel.sort(function(a,b){return a-b;}); }
+  S.moreScale=false; S.moreMode=false;
+  clearQuery();
+  render();
+}
+function midiNoteOff(raw){
+  if(!(raw in MIDI.held)) return;
+  delete MIDI.held[raw];
+  releaseKey('midi'+raw);
+  if(MIDI.pedal){ MIDI.pendingOff[raw]=1; return; }
+  releaseVoice(MIDI.voices[raw]); delete MIDI.voices[raw];
+}
+function midiPedal(down){
+  if(down&&!MIDI.pedal) MIDI.pedalFresh=true;
+  MIDI.pedal=down;
+  if(down) return;
+  for(var k in MIDI.pendingOff){ releaseVoice(MIDI.voices[k]); delete MIDI.voices[k]; }
+  MIDI.pendingOff={};
+}
+
 /* ── 시작 ───────────────────────────────────────────── */
 buildTextures();
 initVU();
@@ -2412,6 +2549,7 @@ initKnob();
 buildKb();
 initSearch();
 initHist();
+initMIDI();
 fitLogo();
 render();
 initSB();
